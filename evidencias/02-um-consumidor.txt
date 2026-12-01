@@ -1,0 +1,36 @@
+# Evidência 02 — Experimento 1: UM consumidor
+# Data/hora de início: 01/12/2026 10:00:09 -03
+# Comandos (fila 'guias' com VisibilityTimeout=15, recém-criada e vazia):
+#   timeout 60 .venv/bin/python consumidor.py   (em segundo plano; cada linha recebe o horário HH:MM:SS na frente)
+#   .venv/bin/python produtor.py                (2 s depois)
+# O consumidor foi encerrado pelo timeout após 60 s.
+
+## Saída do consumidor
+10:00:12 27930 guia G-R-001 H-Recife
+10:00:12 27930 guia G-R-002 H-Recife
+10:00:12 27930 guia G-R-003 H-Recife
+10:00:12 27930 guia G-R-004 H-Recife
+10:00:12 27930 guia G-R-005 H-Recife
+10:00:12 27930 guia G-R-006 H-Recife
+10:00:12 27930 guia G-R-007 H-Recife
+10:00:12 27930 guia G-R-008 H-Recife
+10:00:12 27930 guia G-R-009 H-Recife
+10:00:12 27930 guia G-R-010 H-Recife
+10:00:12 27930 guia G-R-011 H-Recife
+10:00:12 27930 guia G-R-012 H-Recife
+10:00:12 27930 guia G-R-013 H-Recife
+10:00:12 27930 guia G-R-014 H-Recife
+10:00:12 27930 guia G-R-015 H-Recife
+10:00:12 27930 guia G-R-016 H-Recife
+10:00:12 27930 guia G-R-017 H-Recife
+10:00:12 27930 guia G-R-018 H-Recife
+10:00:12 27930 guia G-R-019 H-Recife
+10:00:12 27930 guia G-R-020 H-Recife
+10:00:12 falhou; volta para a fila: mensagem sem requisicaoId {'ApproximateReceiveCount': '1'}
+10:00:27 falhou; volta para a fila: mensagem sem requisicaoId {'ApproximateReceiveCount': '2'}
+10:00:42 falhou; volta para a fila: mensagem sem requisicaoId {'ApproximateReceiveCount': '3'}
+10:00:57 falhou; volta para a fila: mensagem sem requisicaoId {'ApproximateReceiveCount': '4'}
+
+## Saída do produtor
+10:00:11 $ .venv/bin/python produtor.py
+10:00:12 21 mensagens enviadas
