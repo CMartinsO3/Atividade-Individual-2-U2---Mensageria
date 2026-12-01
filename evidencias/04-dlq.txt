@@ -1,0 +1,96 @@
+# Evidência 04 — Opcional: fila de mensagens mortas (DLQ) com maxReceiveCount=3
+# Data/hora de início: 01/12/2026 10:03:33 -03
+# Observação: uma primeira tentativa às 10:03 falhou porque criar_fila_com_dlq.sh não tinha
+# permissão de execução ("permissão negada"). Corrigido com chmod +x e refeito abaixo do zero.
+# Comandos:
+#   docker stop elasticmq && docker run -d --rm --name elasticmq -p 9324:9324 softwaremill/elasticmq-native   (recomeçar do zero)
+#   ./criar_fila_com_dlq.sh
+#   timeout 75 .venv/bin/python consumidor.py   (segundo plano; horário HH:MM:SS na frente de cada linha)
+#   .venv/bin/python produtor.py                (2 s depois)
+
+$ docker stop elasticmq
+elasticmq
+$ docker run -d --rm --name elasticmq -p 9324:9324 softwaremill/elasticmq-native
+942f0640b1f99a288752c56d7f36a4786b5c9e8f6cd246656fe0724e6d190300
+
+$ ./criar_fila_com_dlq.sh
+DLQ: http://localhost:9324/000000000000/guias-dlq (arn:aws:sqs:elasticmq:000000000000:guias-dlq)
+{
+    "QueueUrl": "http://localhost:9324/000000000000/guias"
+}
+Filas criadas. Veja a DLQ com:
+aws sqs receive-message --queue-url http://localhost:9324/000000000000/guias-dlq --endpoint-url http://localhost:9324
+
+
+## Saída do consumidor
+10:03:41 28929 guia G-R-001 H-Recife
+10:03:41 28929 guia G-R-002 H-Recife
+10:03:41 28929 guia G-R-003 H-Recife
+10:03:41 28929 guia G-R-004 H-Recife
+10:03:41 28929 guia G-R-005 H-Recife
+10:03:41 28929 guia G-R-006 H-Recife
+10:03:41 28929 guia G-R-007 H-Recife
+10:03:41 28929 guia G-R-008 H-Recife
+10:03:41 28929 guia G-R-009 H-Recife
+10:03:41 28929 guia G-R-010 H-Recife
+10:03:41 28929 guia G-R-011 H-Recife
+10:03:41 28929 guia G-R-012 H-Recife
+10:03:41 28929 guia G-R-013 H-Recife
+10:03:41 28929 guia G-R-014 H-Recife
+10:03:41 28929 guia G-R-015 H-Recife
+10:03:41 28929 guia G-R-016 H-Recife
+10:03:41 28929 guia G-R-017 H-Recife
+10:03:41 28929 guia G-R-018 H-Recife
+10:03:41 28929 guia G-R-019 H-Recife
+10:03:41 28929 guia G-R-020 H-Recife
+10:03:41 falhou; volta para a fila: mensagem sem requisicaoId {'ApproximateReceiveCount': '1'}
+10:03:56 falhou; volta para a fila: mensagem sem requisicaoId {'ApproximateReceiveCount': '2'}
+10:04:11 falhou; volta para a fila: mensagem sem requisicaoId {'ApproximateReceiveCount': '3'}
+
+## Saída do produtor
+10:03:41 $ .venv/bin/python produtor.py
+10:03:41 21 mensagens enviadas
+
+## Verificações com o AWS CLI (10:05:13)
+# (Na primeira versão destas verificações o endpoint foi passado errado pelo meu shell, zsh, e o
+#  comando foi para a AWS real, que recusou as credenciais falsas. Refeito abaixo, mesmas filas, sem reiniciar nada.)
+$ aws sqs get-queue-attributes --queue-url http://localhost:9324/000000000000/guias --attribute-names VisibilityTimeout RedrivePolicy ApproximateNumberOfMessages ApproximateNumberOfMessagesNotVisible --endpoint-url http://localhost:9324
+{
+    "Attributes": {
+        "VisibilityTimeout": "15",
+        "RedrivePolicy": "{\"deadLetterTargetArn\":\"arn:aws:sqs:elasticmq:000000000000:guias-dlq\",\"maxReceiveCount\":3}",
+        "ApproximateNumberOfMessages": "0",
+        "ApproximateNumberOfMessagesNotVisible": "0"
+    }
+}
+$ aws sqs get-queue-attributes --queue-url http://localhost:9324/000000000000/guias-dlq --attribute-names ApproximateNumberOfMessages ApproximateNumberOfMessagesNotVisible --endpoint-url http://localhost:9324
+{
+    "Attributes": {
+        "ApproximateNumberOfMessages": "1",
+        "ApproximateNumberOfMessagesNotVisible": "0"
+    }
+}
+$ aws sqs receive-message --queue-url http://localhost:9324/000000000000/guias-dlq --attribute-names ApproximateReceiveCount --endpoint-url http://localhost:9324
+{
+    "Messages": [
+        {
+            "MessageId": "f3288e70-c10f-49e0-9471-64eb128c05a3",
+            "ReceiptHandle": "f3288e70-c10f-49e0-9471-64eb128c05a3#c2a01294-6e31-4884-8cc1-4d49299dd100",
+            "MD5OfBody": "d2ed8f80bc4357ba5765b4dd10db25eb",
+            "Body": "{\"hospital\": \"H-Recife\"}",
+            "Attributes": {
+                "ApproximateReceiveCount": "4"
+            }
+        }
+    ]
+}
+
+## Anotações
+- 20 guias geradas por um único consumidor (PID 28929), R-001 a R-020.
+- Mensagem inválida recebida 3 vezes (contagem 1, 2, 3 às 10:03:41, 10:03:56, 10:04:11, a cada 15 s).
+  Na volta seguinte (seria por volta de 10:04:26) o consumidor NÃO a recebeu mais: até o fim dos 75 s
+  ela não apareceu de novo.
+- Depois disso, "guias" tinha 0 mensagens e "guias-dlq" tinha 1, com o corpo {"hospital": "H-Recife"},
+  ou seja, a mensagem inválida foi movida para a DLQ após 3 tentativas (maxReceiveCount=3).
+- O ApproximateReceiveCount mostrado na DLQ foi 4 (provavelmente conta também este receive-message de
+  verificação, mas não confirmei como o ElasticMQ faz essa conta).
