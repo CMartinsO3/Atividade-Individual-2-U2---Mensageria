@@ -78,28 +78,29 @@ Execução de 01/12/2026, por volta das 10h (horários no formato HH:MM:SS das e
 
 **1. Por que o consumidor só apaga a mensagem depois de processar? O que aconteceria se apagasse antes?**
 
-COMPLETAR
+No SQS, quando o consumidor puxa uma mensagem, ela não some da fila na hora — ela só fica invisível por um tempinho (15 segundos, no nosso caso). O comando delete_message funciona como um "ok, já resolvi, pode jogar fora". Foi por isso que a mensagem sem requisicaoId deu erro, não chegou no delete e ficou voltando a cada 15 segundos, enquanto as outras 20 foram processadas e sumiram de vez. Se o código apagasse a mensagem antes de processar e desse algum pau no meio do caminho (ou o programa caísse), o pedido simplesmente evaporava. No Rota Vital, isso significaria um hospital pedindo uma guia de transporte e o sistema perdendo o pedido sem ninguém nem ficar sabendo.
 
 **2. Com dois consumidores, como as mensagens se dividiram? A ordem foi mantida? O que a documentação do SQS diz sobre ordem nas filas padrão?**
 
-COMPLETAR
+Como a fila entrega cada mensagem para um consumidor de cada vez e deixa ela invisível para o resto, o trabalho se dividiu meio a meio automaticamente: o PID 33177 pegou as 10 ímpares (001 até 019) e o PID 33161 ficou com as 10 pares (002 até 020). Olhando cada terminal separado, as guias até saíram em ordem crescente, mas no geral a sequência inteira ficou quebrada entre os dois processos. De acordo com a documentação do Amazon SQS, as filas padrão (Standard) fazem apenas uma ordenação de "melhor esforço" (best-effort) — ou seja, elas até tentam manter a sequência, mas não garantem nada (isso é coisa de fila FIFO). Mesmo tendo saído certinho dentro de cada terminal nesse teste, isso foi só o resultado desta execução, e a fila padrão não garante essa ordem; na vida real, não dá para confiar que a ordem vai ser respeitada.
 
 **3. A fila padrão garante entrega pelo menos uma vez. O que isso exige do consumidor? Como o tornariam idempotente?**
 
-COMPLETAR
+A entrega "pelo menos uma vez" garante que nenhuma mensagem se perca, mas abre brecha para duplicatas — por exemplo, se um consumidor demorar mais que o tempo de invisibilidade para processar, a fila acha que ele travou e manda a mesma mensagem para outro. Isso obriga o consumidor a ser idempotente, ou seja, processar a mesma coisa duas vezes tem que dar exatamente o mesmo resultado de processar uma vez só, sem fazer estrago. No Rota Vital, se a requisição R-007 chegasse duplicada, um sistema despreparado geraria duas guias de transporte para o mesmo pedido. Para resolver isso, a gente usa o requisicaoId como chave única: antes de gerar a guia, o código checa se aquele ID já foi atendido. Eu escrevi uma versão assim (consumidor_idempotente.py), que guarda os IDs já atendidos em um set em memória, mas não a executei nos testes e nos prints; esse set se perde se o programa reiniciar, então o ideal em produção é salvar esses IDs processados em um banco de dados; se o ID já estiver lá, o consumidor só ignora e apaga a mensagem.
 
 **4. Explique o visibility timeout com o que viu na mensagem inválida. Para que serve uma DLQ?**
 
-COMPLETAR
+O visibility timeout é aquele tempo de "geladeira" (15 segundos no nosso teste) em que a mensagem fica escondida dos outros consumidores depois de ser lida. Na mensagem inválida sem requisicaoId, como o código quebrava e não apagava a mensagem, ela voltava a aparecer na fila religiosamente a cada 15 segundos, fazendo o contador ApproximateReceiveCount subir de 1 até 7. O problema é que uma mensagem "venenosa" assim nunca vai ser processada com sucesso e ficaria rodando em loop para sempre, gastando recurso à toa. É aí que entra a DLQ (Dead-Letter Queue): depois de um limite de falhas (maxReceiveCount, configurado como 3), o SQS desiste e joga essa mensagem problemática para a fila guias-dlq, deixando ela separada para a gente investigar o erro depois sem travar o fluxo principal.
 
 **5. No Rota Vital, qual a diferença entre o hospital chamar a emissão de guia diretamente (síncrono) e passar por uma fila (assíncrono)? O que se ganha e o que se perde?**
 
-COMPLETAR
+No modelo síncrono, o hospital faz o pedido e fica travado esperando a resposta na hora (tipo uma chamada REST comum), enquanto no assíncrono ele só joga o pedido na fila e segue a vida, deixando o consumidor emitir a guia em segundo plano. Com a fila, a gente ganha muito em resiliência e escala: se o serviço de guias cair ou tiver um pico gigante de acessos, os pedidos ficam guardados na fila sem se perder e dá para subir vários consumidores (como os dois PIDs) para dar vazão. Por outro lado, perde-se a resposta imediata (o hospital só vai ter a confirmação depois) e ganha-se uma dor de cabeça extra na arquitetura, tendo que lidar com mensagens duplicadas, falta de ordem, DLQ e uma depuração mais trabalhosa. Para a emissão de guias de transporte do Rota Vital, o assíncrono faz muito mais sentido, porque o hospital não precisa ficar bloqueado esperando o documento na hora, mas o sistema não pode de jeito nenhum perder um pedido no meio do caminho.
 
 ## Uso de IA
 
-COMPLETAR com a sua descrição. Modelo de partida, ajuste ao que de fato aconteceu:
-
-- Ferramenta: Claude (Anthropic).
-- Finalidade: apoio para montar a estrutura do repositório, conferir os scripts e tirar dúvidas sobre os conceitos de fila.
-- Como validei: executei os comandos na minha máquina, conferi as saídas e as evidências, e escrevi as respostas com as minhas palavras.
+- Ferramentas: Claude (chat, Anthropic) e Claude Code no VSCode.
+- Finalidade:
+  - Claude (chat): montar a estrutura do repositório, os scripts a partir do código do professor (produtor, consumidor, criação da fila com DLQ e uma versão idempotente do consumidor), os roteiros dos prints e do vídeo, e explicar os conceitos das cinco perguntas.
+  - Claude Code (VSCode): rodar uma execução automatizada dos experimentos e gerar as saídas em texto da pasta `evidencias/` (arquivos `.txt`).
+- Como validei: refiz os experimentos manualmente no meu terminal (prints 01 a 06 e vídeo), com os meus PIDs e resultados. Escrevi as respostas das perguntas com base nas explicações e nos resultados dos meus testes, e corrigi o trecho da pergunta 3 que não correspondia ao que eu executei. Conferi que as credenciais usadas são fictícias (ElasticMQ, `x`/`x`) e que não há chaves reais no repositório.
+- Limitação: `consumidor_idempotente.py` foi escrito, mas não foi executado nos prints nem no vídeo.
